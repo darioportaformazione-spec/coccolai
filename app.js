@@ -49,7 +49,55 @@ function drawPaths(){$('paths').innerHTML=P.map((p,i)=>`<button class="path" dat
 function start(id){path=P.find(p=>p.id===id);idx=0;answers=[];$('pathTitle').textContent=path.title;$('symbol').textContent=path.icon;show('questionScreen');drawQuestion()}
 function drawQuestion(){let q=path.q[idx];$('counter').textContent=`DOMANDA ${String(idx+1).padStart(2,'0')} DI 06`;$('percent').textContent=`${Math.round((idx+1)/6*100)}%`;$('bar').style.width=`${(idx+1)/6*100}%`;$('question').textContent=q[0];$('hint').textContent=q[1]?'Scegli la risposta che più ti rappresenta.':'Non cercare la soluzione perfetta. Pensa a un primo passo possibile.';$('answers').innerHTML='';$('next').disabled=true;$('next').innerHTML=idx===5?'Concludi il percorso →':'Continua →';if(!q[1]){let t=document.createElement('textarea');t.placeholder='Scrivi liberamente...';t.value=answers[idx]||'';t.oninput=()=>$('next').disabled=!t.value.trim();$('answers').append(t);$('next').disabled=!t.value.trim()}else q[1].forEach(v=>{let b=document.createElement('button');b.className='option';b.textContent=v;b.onclick=()=>{answers[idx]=v;document.querySelectorAll('.option').forEach(x=>x.classList.remove('selected'));b.classList.add('selected');$('next').disabled=false};if(answers[idx]===v)b.classList.add('selected');$('answers').append(b)})}
 $('next').onclick=()=>{if(!path.q[idx][1]){let v=$('answers').querySelector('textarea').value.trim();if(!v)return;answers[idx]=v}if(idx<5){idx++;drawQuestion()}else finish()};
-function finish(){let f=F[path.id];$('headline').textContent=f[0];$('intro').textContent=f[1];$('insight').textContent=f[2];$('reframe').textContent=f[3];$('action').textContent=f[4]+(answers[5]?'\n\nLa tua riflessione: “'+answers[5]+'”':'');$('closing').textContent=f[5];rating=0;document.querySelectorAll('.stars button').forEach(b=>b.classList.remove('active'));$('comment').value='';$('save').disabled=true;result={path:path.title,date:new Date().toISOString(),answers};show('resultScreen')}
+async function finish(){
+ const f=F[path.id];
+ const fallback={
+  headline:f[0],intro:f[1],insight:f[2],reframe:f[3],
+  action:f[4]+(answers[5]?'\n\nLa tua riflessione: “'+answers[5]+'”':''),
+  closing:f[5],source:'fallback'
+ };
+ let feedback=fallback;
+ const endpoint=(window.COCCOLAI_CONFIG&&window.COCCOLAI_CONFIG.apiUrl)||'';
+ if(endpoint){
+  $('headline').textContent='Sto preparando il tuo momento di chiarezza…';
+  $('intro').textContent='COCCOLAI sta mettendo in relazione le tue risposte.';
+  $('insight').textContent='Un momento, per favore.';
+  $('reframe').textContent='';
+  $('action').textContent='';
+  $('closing').textContent='';
+  show('resultScreen');
+  try{
+   const controller=new AbortController();
+   const timeout=setTimeout(()=>controller.abort(),18000);
+   const response=await fetch(endpoint.replace(/\/$/,'')+'/feedback',{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({path:{id:path.id,title:path.title},questions:path.q.map(q=>q[0]),answers}),
+    signal:controller.signal
+   });
+   clearTimeout(timeout);
+   if(!response.ok) throw new Error('Servizio AI non disponibile');
+   const data=await response.json();
+   if(!data||!['headline','intro','insight','reframe','action','closing'].every(k=>typeof data[k]==='string'&&data[k].trim())) throw new Error('Risposta AI incompleta');
+   feedback={...data,source:'ai'};
+  }catch(err){
+   feedback=fallback;
+  }
+ }
+ $('headline').textContent=feedback.headline;
+ $('intro').textContent=feedback.intro;
+ $('insight').textContent=feedback.insight;
+ $('reframe').textContent=feedback.reframe;
+ $('action').textContent=feedback.action;
+ $('closing').textContent=feedback.closing;
+ const old=$('aiStatus'); if(old) old.remove();
+ const status=document.createElement('p');status.id='aiStatus';status.className='ai-status';
+ status.textContent=feedback.source==='ai'?'✦ Feedback personalizzato con AI':'✦ Feedback di sicurezza COCCOLAI';
+ $('resultScreen').querySelector('.center').append(status);
+ rating=0;document.querySelectorAll('.stars button').forEach(b=>b.classList.remove('active'));
+ $('comment').value='';$('save').disabled=true;
+ result={path:path.title,date:new Date().toISOString(),answers,feedbackSource:feedback.source};
+ show('resultScreen');
+}
 document.querySelectorAll('.stars button').forEach(b=>b.onclick=()=>{rating=+b.dataset.n;document.querySelectorAll('.stars button').forEach(x=>x.classList.toggle('active',+x.dataset.n<=rating));$('save').disabled=false});
 function store(withRating){let all=JSON.parse(localStorage.getItem('coccolaiHistory')||'[]');all.unshift({...result,feedback:withRating?{rating,comment:$('comment').value.trim()}:null});localStorage.setItem('coccolaiHistory',JSON.stringify(all));result=null;alert('Grazie. Il tuo percorso è stato salvato in questo browser.');show('homeScreen')}
 $('save').onclick=()=>store(true);$('skip').onclick=()=>store(false);$('back').onclick=()=>show('homeScreen');$('home').onclick=e=>{e.preventDefault();show('homeScreen')};$('historyBtn').onclick=history;$('historyBack').onclick=()=>show('homeScreen');
